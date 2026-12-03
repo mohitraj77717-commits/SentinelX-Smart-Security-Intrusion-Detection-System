@@ -1,0 +1,154 @@
+/*
+  SentinelX - Smart Security & Intrusion Detection System
+  Board: ESP8266 NodeMCU
+
+  PIR OUT   -> D5
+  TRIG      -> D6
+  ECHO      -> D7 (through 1k + 2k voltage divider)
+  LED (+)   -> D1 (through 220 ohm resistor)
+  Buzzer +  -> D0
+*/
+
+#include <ESP8266WiFi.h>
+#include <ESP8266WebServer.h>
+
+// ---------- Wi-Fi details (change these) ----------
+const char* WIFI_NAME     = "YOUR_WIFI_NAME";
+const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+
+// ---------- Pins ----------
+const int PIR_PIN    = D5;
+const int TRIG_PIN   = D6;
+const int ECHO_PIN   = D7;
+const int LED_PIN    = D1;
+const int BUZZER_PIN = D0;
+
+// ---------- Settings ----------
+const int DISTANCE_LIMIT_CM = 30;          // closer than this = intrusion
+const unsigned long PIR_WARMUP_MS = 30000; // PIR needs ~30 s to settle
+const unsigned long CHECK_EVERY_MS = 200;  // how often sensors are read
+
+ESP8266WebServer server(80);
+
+bool motionDetected = false;
+long distanceCm = -1;        // -1 means no echo received
+bool intrusion = false;
+bool pirReady = false;
+unsigned long lastCheck = 0;
+
+// Measure distance with the ultrasonic sensor
+long readDistanceCm() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000); // wait up to 30 ms
+  if (duration == 0) {
+    return -1;                                    // nothing detected
+  }
+  return duration * 0.034 / 2;                    // sound speed 0.034 cm/us
+}
+
+// Web page that shows the system status
+void handleRoot() {
+  String page = "<!DOCTYPE html><html><head>";
+  page += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
+  page += "<meta http-equiv='refresh' content='2'>";   // refresh every 2 s
+  page += "<title>SentinelX</title></head>";
+  page += "<body style='font-family:Arial;text-align:center;margin-top:40px;'>";
+  page += "<h2>SentinelX Security System</h2>";
+
+  if (!pirReady) {
+    page += "<h1 style='color:orange;'>WARMING UP</h1>";
+  } else if (intrusion) {
+    page += "<h1 style='color:red;'>INTRUSION!</h1>";
+  } else {
+    page += "<h1 style='color:green;'>SAFE</h1>";
+  }
+
+  page += "<p>Motion: ";
+  page += motionDetected ? "YES" : "NO";
+  page += "</p><p>Distance: ";
+  if (distanceCm < 0) {
+    page += "no object in range";
+  } else {
+    page += String(distanceCm) + " cm";
+  }
+  page += "</p></body></html>";
+
+  server.send(200, "text/html", page);
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(PIR_PIN, INPUT);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  digitalWrite(LED_PIN, LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  // Connect to Wi-Fi
+  Serial.println();
+  Serial.print("Connecting to Wi-Fi");
+  WiFi.begin(WIFI_NAME, WIFI_PASSWORD);
+  unsigned long startTry = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startTry < 20000) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println();
+    Serial.print("Connected. Open this address in your browser: http://");
+    Serial.println(WiFi.localIP());
+    server.on("/", handleRoot);
+    server.begin();
+  } else {
+    Serial.println();
+    Serial.println("Wi-Fi not connected. Alarm still works without the web page.");
+  }
+
+  Serial.println("PIR warming up, please wait 30 seconds...");
+}
+
+void loop() {
+  if (WiFi.status() == WL_CONNECTED) {
+    server.handleClient();
+  }
+
+  // PIR warm-up period
+  if (!pirReady) {
+    if (millis() >= PIR_WARMUP_MS) {
+      pirReady = true;
+      Serial.println("System armed.");
+    }
+    return;
+  }
+
+  // Read sensors every CHECK_EVERY_MS
+  if (millis() - lastCheck >= CHECK_EVERY_MS) {
+    lastCheck = millis();
+
+    motionDetected = (digitalRead(PIR_PIN) == HIGH);
+    distanceCm = readDistanceCm();
+
+    bool objectClose = (distanceCm > 0 && distanceCm < DISTANCE_LIMIT_CM);
+    intrusion = motionDetected || objectClose;
+
+    digitalWrite(LED_PIN, intrusion ? HIGH : LOW);
+    digitalWrite(BUZZER_PIN, intrusion ? HIGH : LOW);
+
+    Serial.print("Motion: ");
+    Serial.print(motionDetected ? "YES" : "NO");
+    Serial.print(" | Distance: ");
+    Serial.print(distanceCm);
+    Serial.print(" cm | ");
+    Serial.println(intrusion ? "INTRUSION" : "SAFE");
+  }
+}

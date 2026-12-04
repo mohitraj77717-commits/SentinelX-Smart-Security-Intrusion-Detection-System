@@ -72,7 +72,7 @@ Project submitted at **K.R. Mangalam University** (B.Tech CSE – AI & ML), ECE 
 | Kabir | 2601730351 |
 | Sumit | krmu2653730 |
 | Garvit Yadav | KRMU2654152 |
-| Pranav Lakra | 2601730394 |
+| Pushan Sharma | krmu2650964 |
 
 **Faculty:** Dr. Niraj Kumar Pathak | **Section:** G
 
